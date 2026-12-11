@@ -59,3 +59,20 @@ export function drawLetterbox(
   ctx.drawImage(frame, lb.padX, lb.padY, lb.newW, lb.newH);
   return { lb, rgba: ctx.getImageData(0, 0, size, size).data };
 }
+
+/**
+ * Mean luma (0-255, Rec. 601) of the image area inside the letterbox (padding
+ * excluded), sampling every `step`-th pixel in both directions.
+ */
+export function meanLuma(rgba: Uint8ClampedArray, lb: Letterbox, step = 4): number {
+  let sum = 0;
+  let n = 0;
+  for (let y = lb.padY; y < lb.padY + lb.newH; y += step) {
+    for (let x = lb.padX; x < lb.padX + lb.newW; x += step) {
+      const i = (y * lb.size + x) * 4;
+      sum += 0.299 * rgba[i]! + 0.587 * rgba[i + 1]! + 0.114 * rgba[i + 2]!;
+      n++;
+    }
+  }
+  return n ? sum / n : 0;
+}

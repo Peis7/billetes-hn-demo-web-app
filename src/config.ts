@@ -13,4 +13,16 @@ export const CONFIG = {
   LONG_PRESS_MS: 800,
   MAX_VOICE_NOTE_S: 60,
   REPORT_ENDPOINT: '',
+
+  // Values from REQUIREMENTS.md §6.4 that were not in §12 (same numbers).
+  /** The same hint is never repeated within this time. */
+  HINT_REPEAT_MS: 8000,
+  /** "Acerca el celular" when the largest box is below this % of the frame. */
+  ACERCA_MAX_PCT: 8,
+  /** "Aleja el celular" when boxes cover more than this % of the frame. */
+  ALEJA_MIN_PCT: 90,
+  /** A box within this % of the frame size from an edge counts as cut. */
+  EDGE_MARGIN_PCT: 1,
+  /** Mean luma (0-255) below which the frame is "dark". NOT TUNED YET. */
+  OSCURO_LUMA: 40,
 } as const;

@@ -12,4 +12,24 @@ export const ES = {
   errCameraOther: 'No pude abrir la cámara.',
   errInsecure: 'La cámara solo funciona en una página segura (https).',
   cameraPreview: 'Vista de la cámara',
+
+  // Totals (6.5). Assembled by src/counting/phrase.ts.
+  total: (total: number, list: string) => `Tienes ${total} ${total === 1 ? 'lempira' : 'lempiras'}: ${list}.`,
+  totalItem: (n: number, value: number) => `${n} de ${value}`,
+  listAnd: ' y ',
+  listSep: ', ',
+  askCorrect: '¿Es correcto?',
+  /** Big visible total, e.g. "L 150". */
+  totalShort: (total: number) => `L ${total}`,
+
+  // Framing hints (6.4).
+  hintNoBills: 'No veo billetes.',
+  hintCloser: 'Acerca el celular.',
+  hintFarther: 'Aleja el celular.',
+  hintCut: (dir: 'left' | 'right' | 'up' | 'down') =>
+    `Hay un billete cortado, mueve el celular hacia ${
+      { left: 'la izquierda', right: 'la derecha', up: 'arriba', down: 'abajo' }[dir]
+    }.`,
+  hintDark: 'Está oscuro. Puedes encender la luz en el botón Luz.',
+  hintUnsure: 'Acomoda los billetes, no estoy seguro.',
 } as const;

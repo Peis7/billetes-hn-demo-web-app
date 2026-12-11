@@ -28,3 +28,19 @@ describe('rgbaToNchw', () => {
     expect(() => rgbaToNchw(new Uint8ClampedArray(10), 2)).toThrow();
   });
 });
+
+import { meanLuma } from '../src/inference/preprocess';
+
+describe('meanLuma', () => {
+  it('averages only the image area, not the gray padding', () => {
+    // 4x4 square; image is the middle 4x2 rows (padY 1), black; padding gray 114.
+    const lb = { scale: 1, newW: 4, newH: 2, padX: 0, padY: 1, size: 4 };
+    const rgba = new Uint8ClampedArray(4 * 4 * 4).fill(114);
+    for (let y = 1; y <= 2; y++) for (let x = 0; x < 4; x++) rgba.fill(0, (y * 4 + x) * 4, (y * 4 + x) * 4 + 3);
+    expect(meanLuma(rgba, lb, 1)).toBe(0);
+  });
+  it('white is 255', () => {
+    const lb = { scale: 1, newW: 2, newH: 2, padX: 0, padY: 0, size: 2 };
+    expect(meanLuma(new Uint8ClampedArray(16).fill(255), lb, 1)).toBeCloseTo(255);
+  });
+});

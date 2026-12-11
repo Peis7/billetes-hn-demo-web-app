@@ -15,6 +15,8 @@ export class CameraError extends Error {
 export interface Camera {
   stream: MediaStream;
   track: MediaStreamTrack;
+  /** The camera has a controllable torch (Android Chrome rear cameras usually do). */
+  torchSupported: boolean;
   stop(): void;
 }
 
@@ -48,9 +50,13 @@ export async function startCamera(video: HTMLVideoElement): Promise<Camera> {
   video.srcObject = stream;
   await video.play();
 
+  // `torch` is not in TypeScript's MediaTrackCapabilities yet.
+  const caps = (track.getCapabilities?.() ?? {}) as MediaTrackCapabilities & { torch?: boolean };
+
   return {
     stream,
     track,
+    torchSupported: caps.torch === true,
     stop() {
       for (const t of stream.getTracks()) t.stop();
       video.srcObject = null;

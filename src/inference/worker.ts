@@ -4,7 +4,7 @@
 import * as ort from 'onnxruntime-web';
 import { loadModelBytes } from './model-store';
 import { readOnnxInfo, parseUltralyticsNames, formatDims } from './onnx-meta';
-import { drawLetterbox, rgbaToNchw } from './preprocess';
+import { drawLetterbox, meanLuma, rgbaToNchw } from './preprocess';
 import { checkOutputShape } from './shape';
 import { parseE2E } from './postprocess-e2e';
 import { parseRawNms } from './postprocess-nms';
@@ -147,6 +147,7 @@ async function handleFrame(frameId: number, bitmap: ImageBitmap): Promise<void> 
     const frameH = bitmap.height;
     const { lb, rgba } = drawLetterbox(ctx, bitmap, frameW, frameH, size);
     bitmap.close();
+    const luma = meanLuma(rgba, lb);
     rgbaToNchw(rgba, size, input);
     const tensor = new ort.Tensor('float32', input, [1, 3, size, size]);
     const t1 = performance.now();
@@ -161,6 +162,7 @@ async function handleFrame(frameId: number, bitmap: ImageBitmap): Promise<void> 
       frameW,
       frameH,
       detections,
+      luma,
       inferenceMs: t2 - t1,
       totalMs: t3 - t0,
       outputs: outputsOf(results, session.outputNames),

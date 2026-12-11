@@ -1,5 +1,5 @@
-// App bootstrap (stage 1): camera + model loading in a worker + frame loop.
-// The state machine, counting and accessible layout come in later stages.
+// App bootstrap: camera + model loading in a worker + frame loop + scene counting.
+// The full state machine and accessible layout come in later stages.
 import './style.css';
 import { APP_NAME, ES } from './i18n/es';
 import { CONFIG } from './config';
@@ -9,6 +9,10 @@ import { initAnnouncer, announce, announceError } from './a11y/announcer';
 import { DEV, devLog, devError } from './dev/mode';
 import type { FromWorker, ReadyMsg, ToWorker } from './inference/protocol';
 import type { Detection } from './inference/detection';
+import type { ResultMsg } from './inference/protocol';
+import { SceneCounter } from './counting/scene';
+import { Guidance, HintLimiter, type Hint } from './counting/guidance';
+import { totalPhrase } from './counting/phrase';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -43,7 +47,7 @@ let fps = 0;
 let ready: ReadyMsg | null = null;
 let model: { id: string; entry: ModelEntry } | null = null;
 
-function renderDevInfo(lastMs: number, lastDims: string, dets: readonly Detection[]): void {
+function renderDevInfo(lastMs: number, lastDims: string, dets: readonly Detection[], extra: string): void {
   if (!DEV || !ready || !model) return;
   const avg = recentMs.reduce((a, b) => a + b, 0) / Math.max(1, recentMs.length);
   devInfo.textContent = [
@@ -53,7 +57,89 @@ function renderDevInfo(lastMs: number, lastDims: string, dets: readonly Detectio
     `inference ${lastMs.toFixed(0)} ms (avg30 ${avg.toFixed(0)})  fps ${fps.toFixed(1)}`,
     `out ${lastDims}`,
     `detections (${dets.length}): ${dets.map((d) => `${d.className} ${d.score.toFixed(2)}`).join(', ') || '-'}`,
+    extra,
   ].join('\n');
+}
+
+// ---- Counting and guidance ------------------------------------------------------------
+type AppState = 'LOADING' | 'COUNTING' | 'CONFIRMING';
+let state: AppState = 'LOADING';
+
+const scene = new SceneCounter({
+  confianza: CONFIG.CONFIANZA,
+  confianzaBaja: CONFIG.CONFIANZA_BAJA,
+  areaMinPct: CONFIG.AREA_MIN_PCT,
+  estable: CONFIG.ESTABLE,
+  estableRatio: CONFIG.ESTABLE_RATIO,
+});
+const guidance = new Guidance({
+  noBillsMs: CONFIG.NO_BILLS_HINT_MS,
+  acercaMaxPct: CONFIG.ACERCA_MAX_PCT,
+  alejaMinPct: CONFIG.ALEJA_MIN_PCT,
+  edgeMarginPct: CONFIG.EDGE_MARGIN_PCT,
+  oscuroLuma: CONFIG.OSCURO_LUMA,
+  areaMinPct: CONFIG.AREA_MIN_PCT,
+  confianzaBaja: CONFIG.CONFIANZA_BAJA,
+});
+const hintLimiter = new HintLimiter(CONFIG.HINT_MIN_INTERVAL_MS, CONFIG.HINT_REPEAT_MS);
+/** No hints before this time, so they don't cut off "ready" or a total being read. */
+let quietUntil = 0;
+
+/** Last announced total (for "Repetir total" and reports in later stages). */
+let lastTotal: { phrase: string; total: number; counts: Record<string, number>; detections: Detection[] } | null = null;
+
+function hintText(h: Hint): string {
+  switch (h.id) {
+    case 'dark':
+      return ES.hintDark;
+    case 'noBills':
+      return ES.hintNoBills;
+    case 'farther':
+      return ES.hintFarther;
+    case 'cut':
+      return ES.hintCut(h.dir);
+    case 'closer':
+      return ES.hintCloser;
+    case 'unsure':
+      return ES.hintUnsure;
+  }
+}
+
+/** Runs scene counting + guidance for one frame. Returns a dev-info line. */
+function onResult(msg: ResultMsg, now: number): string {
+  if (state === 'LOADING') return '';
+  const r = scene.push(msg.detections, msg.frameW, msg.frameH);
+  if (r.kind === 'announce') {
+    const phrase = totalPhrase(r.counts)!;
+    lastTotal = { phrase, total: r.total, counts: r.counts, detections: r.detections };
+    state = 'CONFIRMING';
+    setStatus(`${ES.totalShort(r.total)} — ${phrase}`);
+    announce(`${phrase} ${ES.askCorrect}`);
+    quietUntil = now + CONFIG.HINT_MIN_INTERVAL_MS;
+    devLog('announce', r.signature, r.total);
+    return `scene: ANNOUNCE ${r.signature}`;
+  }
+  let hintLine = '';
+  // While the announced bills are still in view, framing is fine: stay quiet.
+  if (r.kind !== 'stable' && now >= quietUntil) {
+    const hint = guidance.evaluate({
+      detections: msg.detections,
+      frameW: msg.frameW,
+      frameH: msg.frameH,
+      luma: msg.luma,
+      torchSupported: camera?.torchSupported ?? false,
+      torchOn: false, // torch toggle comes in stage 4
+      unsure: r.kind === 'unsure',
+      now,
+    });
+    if (hint) {
+      const spoken = hintLimiter.allow(hint, now);
+      if (spoken) announce(hintText(hint));
+      hintLine = `  hint: ${hint.id}${hint.id === 'cut' ? ':' + hint.dir : ''}${spoken ? ' (spoken)' : ''}`;
+    }
+  }
+  const last = lastTotal ? `  last: ${ES.totalShort(lastTotal.total)}` : '';
+  return `scene: ${r.kind}${'signature' in r ? ' ' + r.signature : ''}  luma ${msg.luma.toFixed(0)}${last}${hintLine}`;
 }
 
 // ---- Worker -------------------------------------------------------------------
@@ -88,7 +174,8 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
         frames = 0;
         fpsWindowStart = now;
       }
-      renderDevInfo(msg.inferenceMs, msg.outputs.map((o) => `${o.name}[${o.dims.join(',')}]`).join(' '), msg.detections);
+      const extra = onResult(msg, now);
+      renderDevInfo(msg.inferenceMs, msg.outputs.map((o) => `${o.name}[${o.dims.join(',')}]`).join(' '), msg.detections, extra);
       break;
     }
     case 'error': {
@@ -136,6 +223,11 @@ function maybeAnnounceReady(): void {
   if (!ready || !camera) return;
   setStatus(ES.ready);
   announce(ES.ready);
+  state = 'COUNTING';
+  // Give the "ready" message time to be read before the first hint.
+  const now = performance.now();
+  guidance.reset(now);
+  quietUntil = now + CONFIG.HINT_MIN_INTERVAL_MS;
   startFrameLoop();
 }
 

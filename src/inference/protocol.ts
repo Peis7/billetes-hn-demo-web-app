@@ -60,6 +60,8 @@ export interface ResultMsg {
   frameH: number;
   /** Detections with score >= minScore, best first, in frame pixels. */
   detections: Detection[];
+  /** Mean luma 0-255 of the camera image (for the "dark" hint). */
+  luma: number;
   inferenceMs: number;
   /** Total time in the worker: preprocessing + inference. */
   totalMs: number;
