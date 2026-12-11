@@ -1,0 +1,66 @@
+// Messages between the main thread and the inference worker.
+import type { ModelType } from '../models/manifest';
+
+export type Backend = 'webgpu' | 'wasm';
+
+export interface InitMsg {
+  type: 'init';
+  modelId: string;
+  modelUrl: string;
+  modelVersion: string;
+  modelType: ModelType;
+  inputSize: number;
+  classes: string[];
+  dev: boolean;
+}
+
+export interface FrameMsg {
+  type: 'frame';
+  frameId: number;
+  bitmap: ImageBitmap;
+}
+
+export type ToWorker = InitMsg | FrameMsg;
+
+export interface OutputInfo {
+  name: string;
+  dims: number[];
+}
+
+export interface ProgressMsg {
+  type: 'progress';
+  loaded: number;
+  /** 0 when the server did not send Content-Length. */
+  total: number;
+}
+
+export interface ReadyMsg {
+  type: 'ready';
+  backend: Backend;
+  fromCache: boolean;
+  inputNames: string[];
+  /** Real output dims, taken from the warm-up run. */
+  outputs: OutputInfo[];
+  /** Class names stored in the ONNX metadata (null if absent). */
+  modelClasses: string[] | null;
+  loadMs: number;
+  warmupMs: number;
+}
+
+export interface ResultMsg {
+  type: 'result';
+  frameId: number;
+  inferenceMs: number;
+  /** Total time in the worker: preprocessing + inference. */
+  totalMs: number;
+  outputs: OutputInfo[];
+}
+
+export interface ErrorMsg {
+  type: 'error';
+  /** 'model' = could not load / wrong shape; 'frame' = one frame failed. */
+  scope: 'model' | 'frame';
+  detail: string;
+}
+
+export type FromWorker = ProgressMsg | ReadyMsg | ResultMsg | ErrorMsg;
