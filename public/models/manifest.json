@@ -2,18 +2,18 @@
   "default": "yolo26n",
   "models": {
     "yolo26n": {
-      "file": "yolo26n-billetes.onnx",
+      "file": "yolo26n_billetes_hn_best.onnx",
       "version": "2026-12-v1",
       "type": "e2e",
       "inputSize": 640,
-      "classes": ["L1", "L2", "L5", "L10", "L20", "L50", "L100", "L200", "L500"]
+      "classes": ["L1", "L10", "L100", "L2", "L20", "L200", "L5", "L50", "L500"]
     },
     "yolo11n": {
-      "file": "yolo11n-billetes.onnx",
+      "file": "yolo11n_billetes_hn_best.onnx",
       "version": "2026-12-v1",
       "type": "raw-nms",
       "inputSize": 640,
-      "classes": ["L1", "L2", "L5", "L10", "L20", "L50", "L100", "L200", "L500"]
+      "classes": ["L1", "L10", "L100", "L2", "L20", "L200", "L5", "L50", "L500"]
     }
   }
 }
