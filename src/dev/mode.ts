@@ -1,12 +1,8 @@
 // Developer mode: ?dev=1 turns it on (persisted), ?dev=0 turns it off.
 
-const KEY = 'billetes-hn.dev';
+import { safeLocalStorage, type KeyValueStore } from '../storage';
 
-export interface KeyValueStore {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
+const KEY = 'billetes-hn.dev';
 
 /** Pure: resolves dev mode from the URL query and storage, updating storage. */
 export function resolveDevMode(search: string, store: KeyValueStore | null): boolean {
@@ -17,14 +13,6 @@ export function resolveDevMode(search: string, store: KeyValueStore | null): boo
     return store?.getItem(KEY) === '1' || param === '1';
   } catch {
     return param === '1'; // storage blocked (private mode)
-  }
-}
-
-function safeLocalStorage(): KeyValueStore | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
   }
 }
 

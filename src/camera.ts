@@ -1,4 +1,4 @@
-// Rear camera access. Torch and frame capture for reports come in later stages.
+// Rear camera access and torch. Frame capture for reports comes in stage 5.
 
 export type CameraErrorKind = 'insecure' | 'denied' | 'missing' | 'other';
 
@@ -17,6 +17,8 @@ export interface Camera {
   track: MediaStreamTrack;
   /** The camera has a controllable torch (Android Chrome rear cameras usually do). */
   torchSupported: boolean;
+  /** Turns the torch on/off. Resolves to the real torch state afterwards. */
+  setTorch(on: boolean): Promise<boolean>;
   stop(): void;
 }
 
@@ -57,6 +59,11 @@ export async function startCamera(video: HTMLVideoElement): Promise<Camera> {
     stream,
     track,
     torchSupported: caps.torch === true,
+    async setTorch(on: boolean) {
+      // `torch` is not in TypeScript's MediaTrackConstraintSet yet.
+      await track.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] });
+      return (track.getSettings() as MediaTrackSettings & { torch?: boolean }).torch === true;
+    },
     stop() {
       for (const t of stream.getTracks()) t.stop();
       video.srcObject = null;

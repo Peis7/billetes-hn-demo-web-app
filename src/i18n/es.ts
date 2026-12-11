@@ -13,6 +13,28 @@ export const ES = {
   errInsecure: 'La cámara solo funciona en una página segura (https).',
   cameraPreview: 'Vista de la cámara',
 
+  // Main zones and controls (7.1). Accessible names.
+  repeatTotal: 'Repetir total',
+  correct: 'Correcto',
+  incorrect: 'Incorrecto',
+  settings: 'Ajustes',
+  /** Short visible label of the torch button. */
+  torchShort: 'Luz',
+  torchTurnOn: 'Encender luz',
+  torchTurnOff: 'Apagar luz',
+  torchIsOn: 'Luz encendida.',
+  torchIsOff: 'Luz apagada.',
+  errTorch: 'No pude encender la luz.',
+  noTotalYet: 'Todavía no he contado billetes. Apunta la cámara a los billetes.',
+  thanks: 'Gracias.',
+
+  // Ajustes (7.2).
+  settingsTitle: 'Ajustes',
+  settingAppVoice: 'Usar voz de la app',
+  settingVibration: 'Vibración',
+  settingsClose: 'Cerrar ajustes',
+  appVoiceUnavailable: 'Este navegador no tiene voz. Se usará el lector de pantalla.',
+
   // Totals (6.5). Assembled by src/counting/phrase.ts.
   total: (total: number, list: string) => `Tienes ${total} ${total === 1 ? 'lempira' : 'lempiras'}: ${list}.`,
   totalItem: (n: number, value: number) => `${n} de ${value}`,

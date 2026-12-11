@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { resolveDevMode, type KeyValueStore } from '../src/dev/mode';
+import { resolveDevMode } from '../src/dev/mode';
+import type { KeyValueStore } from '../src/storage';
 
 function memStore(): KeyValueStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
