@@ -6,6 +6,9 @@ import { loadModelBytes } from './model-store';
 import { readOnnxInfo, parseUltralyticsNames, formatDims } from './onnx-meta';
 import { drawLetterbox, rgbaToNchw } from './preprocess';
 import { checkOutputShape } from './shape';
+import { parseE2E } from './postprocess-e2e';
+import { parseRawNms } from './postprocess-nms';
+import type { Detection, FrameGeometry } from './detection';
 import type { Backend, FromWorker, InitMsg, OutputInfo, ToWorker } from './protocol';
 
 let session: ort.InferenceSession | null = null;
@@ -123,6 +126,14 @@ async function handleInit(msg: InitMsg): Promise<void> {
   throw lastErr ?? new Error('no backend available');
 }
 
+function parse(out: ort.Tensor, geo: FrameGeometry): Detection[] {
+  const m = init!;
+  const data = out.data as Float32Array;
+  return m.modelType === 'e2e'
+    ? parseE2E(data, out.dims, m.classes, m.minScore, geo)
+    : parseRawNms(data, out.dims, m.classes, m.minScore, m.nmsIou, geo);
+}
+
 async function handleFrame(frameId: number, bitmap: ImageBitmap): Promise<void> {
   if (!session || !init || !ctx || !input || busy) {
     bitmap.close(); // drop, never queue
@@ -132,18 +143,26 @@ async function handleFrame(frameId: number, bitmap: ImageBitmap): Promise<void> 
   try {
     const t0 = performance.now();
     const size = init.inputSize;
-    const { rgba } = drawLetterbox(ctx, bitmap, bitmap.width, bitmap.height, size);
+    const frameW = bitmap.width;
+    const frameH = bitmap.height;
+    const { lb, rgba } = drawLetterbox(ctx, bitmap, frameW, frameH, size);
     bitmap.close();
     rgbaToNchw(rgba, size, input);
     const tensor = new ort.Tensor('float32', input, [1, 3, size, size]);
     const t1 = performance.now();
     const results = await session.run({ [session.inputNames[0]!]: tensor });
     const t2 = performance.now();
+    const out = results[session.outputNames[0]!] as ort.Tensor;
+    const detections = parse(out, { lb, frameW, frameH });
+    const t3 = performance.now();
     post({
       type: 'result',
       frameId,
+      frameW,
+      frameH,
+      detections,
       inferenceMs: t2 - t1,
-      totalMs: t2 - t0,
+      totalMs: t3 - t0,
       outputs: outputsOf(results, session.outputNames),
     });
   } catch (e) {

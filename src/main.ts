@@ -2,11 +2,13 @@
 // The state machine, counting and accessible layout come in later stages.
 import './style.css';
 import { APP_NAME, ES } from './i18n/es';
+import { CONFIG } from './config';
 import { startCamera, CameraError, type Camera } from './camera';
 import { parseManifest, diffClasses, type ModelEntry } from './models/manifest';
 import { initAnnouncer, announce, announceError } from './a11y/announcer';
 import { DEV, devLog, devError } from './dev/mode';
 import type { FromWorker, ReadyMsg, ToWorker } from './inference/protocol';
+import type { Detection } from './inference/detection';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -41,7 +43,7 @@ let fps = 0;
 let ready: ReadyMsg | null = null;
 let model: { id: string; entry: ModelEntry } | null = null;
 
-function renderDevInfo(lastMs: number, lastDims: string): void {
+function renderDevInfo(lastMs: number, lastDims: string, dets: readonly Detection[]): void {
   if (!DEV || !ready || !model) return;
   const avg = recentMs.reduce((a, b) => a + b, 0) / Math.max(1, recentMs.length);
   devInfo.textContent = [
@@ -50,6 +52,7 @@ function renderDevInfo(lastMs: number, lastDims: string): void {
     `load ${ready.loadMs.toFixed(0)} ms  warm-up ${ready.warmupMs.toFixed(0)} ms`,
     `inference ${lastMs.toFixed(0)} ms (avg30 ${avg.toFixed(0)})  fps ${fps.toFixed(1)}`,
     `out ${lastDims}`,
+    `detections (${dets.length}): ${dets.map((d) => `${d.className} ${d.score.toFixed(2)}`).join(', ') || '-'}`,
   ].join('\n');
 }
 
@@ -85,7 +88,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
         frames = 0;
         fpsWindowStart = now;
       }
-      renderDevInfo(msg.inferenceMs, msg.outputs.map((o) => `${o.name}[${o.dims.join(',')}]`).join(' '));
+      renderDevInfo(msg.inferenceMs, msg.outputs.map((o) => `${o.name}[${o.dims.join(',')}]`).join(' '), msg.detections);
       break;
     }
     case 'error': {
@@ -140,7 +143,9 @@ async function loadModel(): Promise<void> {
   const res = await fetch(`${BASE}models/manifest.json`);
   if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
   const manifest = parseManifest(await res.json());
-  const id = manifest.default;
+  // Dev only: ?model=<id> picks another manifest model (full switcher in stage 6).
+  const requested = DEV ? new URLSearchParams(location.search).get('model') : null;
+  const id = requested && requested in manifest.models ? requested : manifest.default;
   const entry = manifest.models[id]!;
   model = { id, entry };
   devLog(`model ${id}:`, entry);
@@ -152,6 +157,8 @@ async function loadModel(): Promise<void> {
     modelType: entry.type,
     inputSize: entry.inputSize,
     classes: entry.classes,
+    minScore: CONFIG.CONFIANZA_BAJA,
+    nmsIou: CONFIG.NMS_IOU,
     dev: DEV,
   });
 }

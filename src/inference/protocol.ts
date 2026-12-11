@@ -1,5 +1,6 @@
 // Messages between the main thread and the inference worker.
 import type { ModelType } from '../models/manifest';
+import type { Detection } from './detection';
 
 export type Backend = 'webgpu' | 'wasm';
 
@@ -11,6 +12,10 @@ export interface InitMsg {
   modelType: ModelType;
   inputSize: number;
   classes: string[];
+  /** Lowest score kept (CONFIANZA_BAJA): scene logic applies the two thresholds. */
+  minScore: number;
+  /** IoU threshold for per-class NMS (raw-nms models only). */
+  nmsIou: number;
   dev: boolean;
 }
 
@@ -50,6 +55,11 @@ export interface ReadyMsg {
 export interface ResultMsg {
   type: 'result';
   frameId: number;
+  /** Size of the camera frame the boxes refer to. */
+  frameW: number;
+  frameH: number;
+  /** Detections with score >= minScore, best first, in frame pixels. */
+  detections: Detection[];
   inferenceMs: number;
   /** Total time in the worker: preprocessing + inference. */
   totalMs: number;
