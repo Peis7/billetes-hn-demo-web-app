@@ -64,6 +64,7 @@ body {
 .zone:focus-visible,
 .tool:focus-visible,
 .dialog-close:focus-visible,
+.dialog-button:focus-visible,
 .switch-row:focus-within {
   outline: 4px solid var(--accent);
   outline-offset: -8px;
@@ -136,7 +137,8 @@ body {
 }
 
 .tool,
-.dialog-close {
+.dialog-close,
+.dialog-button {
   min-width: 48px;
   min-height: 48px;
   padding: 0.5rem 1rem;
@@ -152,6 +154,23 @@ body {
 .tool.on {
   color: #000;
   background: var(--accent);
+}
+
+/* Question mode (consent, "¿Es correcto?"): the question is shown large. */
+.mode-question .status {
+  font-size: 1.6rem;
+  font-weight: 700;
+  padding: 1rem;
+}
+
+.mode-question .zone-correct,
+.mode-question .zone-incorrect {
+  font-size: 3rem;
+}
+
+.tool.recording {
+  color: #000;
+  background: #ff5252;
 }
 
 /* Settings dialog */
@@ -188,9 +207,38 @@ dialog h2 {
   accent-color: var(--accent);
 }
 
-.dialog-close {
+.dialog-close,
+.dialog-button {
   margin-top: 1rem;
   width: 100%;
+}
+
+.code {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.1em;
+}
+
+#amount-dialog label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-weight: 700;
+}
+
+#amount-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 56px;
+  font-size: 2rem;
+  padding: 0.25rem 0.5rem;
+  color: #000;
+  background: #fff;
+  border: 3px solid var(--accent);
+}
+
+.field-error {
+  min-height: 1.5em;
+  margin: 0.5rem 0 0;
+  color: var(--accent);
 }
 
 .dev-info {

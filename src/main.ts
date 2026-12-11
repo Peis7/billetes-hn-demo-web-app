@@ -1,6 +1,5 @@
 // App bootstrap and state machine:
-//   LOADING -> COUNTING <-> CONFIRMING
-// (CONSENT and REPORTING come in stage 5.)
+//   LOADING -> CONSENT (first run only) -> COUNTING <-> CONFIRMING -> (reporting) -> COUNTING
 import './style.css';
 import { APP_NAME, ES } from './i18n/es';
 import { CONFIG } from './config';
@@ -10,6 +9,7 @@ import { initAnnouncer, announce, announceError, stopAppVoice, ttsAvailable } fr
 import { createHaptics } from './a11y/haptics';
 import { keepScreenOn } from './wake-lock';
 import { buildLayout } from './ui/layout';
+import { ZonePrompt } from './ui/prompt';
 import { loadSettings, saveSettings } from './settings';
 import { safeLocalStorage } from './storage';
 import { DEV, devLog, devError } from './dev/mode';
@@ -18,15 +18,24 @@ import type { Detection } from './inference/detection';
 import { SceneCounter } from './counting/scene';
 import { Guidance, HintLimiter, type Hint } from './counting/guidance';
 import { totalPhrase } from './counting/phrase';
+import { getParticipantCode, loadConsent, runConsentQuestions, saveConsent, spellCode, NO_CONSENT, type Consent } from './feedback/consent';
+import { FeedbackController } from './feedback/controller';
+import { FrameSnapshot } from './feedback/frame-snapshot';
+import { idbReportStore } from './feedback/report-queue';
+import type { PredictedTotal, ReportContext } from './feedback/report';
 
 const BASE = import.meta.env.BASE_URL;
 const store = safeLocalStorage();
 const settings = loadSettings(store);
+const participant = getParticipantCode(store);
 const ui = buildLayout(document.getElementById('root')!);
 const haptics = createHaptics(() => settings.vibration);
+const prompt = new ZonePrompt(ui, (q) => announce(q));
+const snapshot = new FrameSnapshot();
 
 function setStatus(text: string): void {
-  ui.status.textContent = text;
+  // While a question is on screen, the status line shows the question.
+  if (!prompt.active) ui.status.textContent = text;
 }
 
 function cameraMessage(e: unknown): string {
@@ -39,18 +48,31 @@ function cameraMessage(e: unknown): string {
 }
 
 // ---- State -----------------------------------------------------------------------
-type AppState = 'LOADING' | 'COUNTING' | 'CONFIRMING';
+type AppState = 'LOADING' | 'CONSENT' | 'COUNTING' | 'CONFIRMING';
 let state: AppState = 'LOADING';
-/** Frame processing paused (settings dialog open). */
-let paused = false;
+/** Consent answers; null until the first-run flow is completed. */
+let consent: Consent | null = loadConsent(store);
+/** Why frame processing is paused (settings open, reporting, recording...). */
+const pauseReasons = new Set<string>();
+const paused = () => pauseReasons.size > 0;
 let camera: Camera | null = null;
 let cameraFailed = false;
 let torchOn = false;
 let ready: ReadyMsg | null = null;
 let model: { id: string; entry: ModelEntry } | null = null;
 
-/** Last announced total (Repetir total; reports in stage 5). */
-let lastTotal: { phrase: string; total: number; counts: Record<string, number>; detections: Detection[] } | null = null;
+/** Last announced total (Repetir total, reports). */
+let lastTotal: (PredictedTotal & { phrase: string; detections: Detection[] }) | null = null;
+
+function pause(reason: string): void {
+  pauseReasons.add(reason);
+}
+
+function resume(reason: string): void {
+  pauseReasons.delete(reason);
+  // Don't let a hint cut in right after a dialog or a report.
+  quietUntil = Math.max(quietUntil, performance.now() + CONFIG.HINT_MIN_INTERVAL_MS);
+}
 
 // ---- Counting and guidance -----------------------------------------------------------
 const scene = new SceneCounter({
@@ -97,11 +119,19 @@ function speakTotal(withQuestion: boolean): void {
 
 /** Runs scene counting + guidance for one frame. Returns a dev-info line. */
 function onResult(msg: ResultMsg, now: number): string {
-  if (state === 'LOADING' || paused) return '';
+  if ((state !== 'COUNTING' && state !== 'CONFIRMING') || paused()) return '';
   const r = scene.push(msg.detections, msg.frameW, msg.frameH);
   if (r.kind === 'announce') {
     const phrase = totalPhrase(r.counts)!;
-    lastTotal = { phrase, total: r.total, counts: r.counts, detections: r.detections };
+    lastTotal = {
+      phrase,
+      total: r.total,
+      counts: r.counts,
+      detections: r.detections,
+      scores: r.detections.map((d) => d.score),
+      inferenceMs: msg.inferenceMs,
+    };
+    if (consent?.photo) snapshot.commit();
     state = 'CONFIRMING';
     ui.total.textContent = ES.totalShort(r.total);
     setStatus(phrase);
@@ -139,9 +169,63 @@ function onResult(msg: ResultMsg, now: number): string {
   return `scene: ${r.kind}${'signature' in r ? ' ' + r.signature : ''}  luma ${msg.luma.toFixed(0)}${last}${hintLine}`;
 }
 
+// ---- Feedback ------------------------------------------------------------------------
+function reportContext(): ReportContext | null {
+  if (!model || !ready) return null;
+  return {
+    participant,
+    appVersion: __APP_VERSION__,
+    model: model.id,
+    modelVersion: model.entry.version,
+    backend: ready.backend,
+    inputSize: model.entry.inputSize,
+    device: navigator.userAgent,
+  };
+}
+
+const feedback = new FeedbackController({
+  ui,
+  prompt,
+  announce,
+  consent: () => consent ?? NO_CONSENT,
+  context: reportContext,
+  lastTotal: () => lastTotal,
+  snapshot,
+  queue: idbReportStore,
+  pause,
+  resume,
+  answered: () => {
+    if (state === 'CONFIRMING') state = 'COUNTING';
+  },
+});
+
+// ---- Consent ---------------------------------------------------------------------
+async function askConsent(firstRun: boolean): Promise<void> {
+  pause('consent');
+  try {
+    consent = await runConsentQuestions((q) => prompt.ask(q), firstRun ? ES.consentIntro : null);
+    saveConsent(store, consent);
+    devLog('consent', consent);
+  } finally {
+    resume('consent');
+  }
+}
+
+async function firstRunConsent(): Promise<void> {
+  state = 'CONSENT';
+  await askConsent(true);
+  state = 'LOADING';
+  if (cameraFailed) return; // the camera error was already announced
+  if (ready && camera) maybeStartCounting();
+  else {
+    setStatus(ES.loadingModel);
+    announce(ES.loadingModel);
+  }
+}
+
 // ---- Controls --------------------------------------------------------------------
 function onRepeat(): void {
-  if (state === 'LOADING') {
+  if (state === 'LOADING' || state === 'CONSENT') {
     announce(ui.status.textContent || ES.loadingModel);
   } else if (lastTotal) {
     speakTotal(state === 'CONFIRMING');
@@ -150,14 +234,8 @@ function onRepeat(): void {
   }
 }
 
-function onAnswer(_correct: boolean): void {
-  if (!lastTotal) {
-    announce(ES.noTotalYet);
-    return;
-  }
-  // Stage 5: "Correcto" sends a confirm report; "Incorrecto" asks the right amount.
-  announce(ES.thanks);
-  state = 'COUNTING';
+function countingActive(): boolean {
+  return (state === 'COUNTING' || state === 'CONFIRMING') && !prompt.active && !feedback.reporting;
 }
 
 async function onTorch(): Promise<void> {
@@ -177,21 +255,84 @@ async function onTorch(): Promise<void> {
 function openSettings(): void {
   ui.appVoice.checked = settings.appVoice;
   ui.vibration.checked = settings.vibration;
-  paused = true;
+  ui.participantCode.textContent = ES.participantCodeLabel(participant);
+  ui.participantCode.setAttribute('aria-label', ES.participantCodeLabel(spellCode(participant)));
+  pause('settings');
   ui.dialog.showModal();
 }
 
+/** Long press (>= LONG_PRESS_MS) on the top zone records a voice note. */
+function wireLongPress(): void {
+  let timer: number | null = null;
+  let longPressed = false;
+  let holding = false;
+  const cancelTimer = () => {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+  };
+  ui.repeat.addEventListener('pointerdown', () => {
+    longPressed = false;
+    if (!countingActive()) return;
+    cancelTimer();
+    timer = window.setTimeout(() => {
+      timer = null;
+      longPressed = true;
+      holding = true;
+      void feedback.startVoiceNote('hold');
+    }, CONFIG.LONG_PRESS_MS);
+  });
+  const release = () => {
+    cancelTimer();
+    if (holding) {
+      holding = false;
+      void feedback.stopVoiceNote();
+    }
+  };
+  ui.repeat.addEventListener('pointerup', release);
+  ui.repeat.addEventListener('pointercancel', release);
+  ui.repeat.addEventListener('pointerleave', release);
+  ui.repeat.addEventListener('contextmenu', (e) => e.preventDefault());
+  ui.repeat.addEventListener('click', (e) => {
+    // The click that ends a long press must not also repeat the total.
+    if (longPressed) {
+      longPressed = false;
+      e.stopImmediatePropagation();
+    }
+  });
+}
+
 function wireControls(): void {
-  ui.repeat.addEventListener('click', onRepeat);
-  ui.correct.addEventListener('click', () => onAnswer(true));
-  ui.incorrect.addEventListener('click', () => onAnswer(false));
+  wireLongPress();
+  ui.repeat.addEventListener('click', () => {
+    if (!prompt.handle('top')) onRepeat();
+  });
+  ui.correct.addEventListener('click', () => {
+    if (prompt.handle('yes')) return;
+    if (countingActive()) feedback.confirm();
+    else onRepeat();
+  });
+  ui.incorrect.addEventListener('click', () => {
+    if (prompt.handle('no')) return;
+    if (countingActive()) void feedback.incorrect();
+    else onRepeat();
+  });
+  ui.voiceNote.addEventListener('click', () => {
+    if (feedback.recordingVoice) void feedback.stopVoiceNote();
+    else if (countingActive()) void feedback.startVoiceNote('tap');
+  });
   ui.torch.addEventListener('click', () => void onTorch());
   ui.settings.addEventListener('click', openSettings);
   ui.closeSettings.addEventListener('click', () => ui.dialog.close());
   ui.dialog.addEventListener('close', () => {
-    paused = false;
-    ui.settings.focus();
+    resume('settings');
+    if (!prompt.active) ui.settings.focus();
   });
+  ui.permissions.addEventListener('click', () => {
+    if (prompt.active || state === 'CONSENT') return;
+    ui.dialog.close();
+    void askConsent(false).then(() => announce(ES.consentSaved));
+  });
+  ui.participantCode.addEventListener('click', () => announce(ES.participantCodeSpoken(spellCode(participant))));
   ui.appVoice.addEventListener('change', () => {
     if (ui.appVoice.checked && !ttsAvailable()) {
       ui.appVoice.checked = false;
@@ -206,6 +347,7 @@ function wireControls(): void {
     settings.vibration = ui.vibration.checked;
     saveSettings(store, settings);
   });
+  window.addEventListener('online', () => void feedback.flush());
 }
 
 // ---- Inference stats (dev) ---------------------------------------------------------
@@ -224,7 +366,8 @@ function renderDevInfo(lastMs: number, lastDims: string, dets: readonly Detectio
     `inference ${lastMs.toFixed(0)} ms (avg30 ${avg.toFixed(0)})  fps ${fps.toFixed(1)}`,
     `out ${lastDims}`,
     `detections (${dets.length}): ${dets.map((d) => `${d.className} ${d.score.toFixed(2)}`).join(', ') || '-'}`,
-    `state ${state}  ${extra}`,
+    `state ${state}${paused() ? ` (paused: ${[...pauseReasons].join(',')})` : ''}  ${extra}`,
+    CONFIG.REPORT_ENDPOINT ? '' : 'WARNING: REPORT_ENDPOINT empty, reports are not sent',
   ].join('\n');
 }
 
@@ -304,7 +447,7 @@ function onModelReady(msg: ReadyMsg): void {
 }
 
 function maybeStartCounting(): void {
-  if (state !== 'LOADING' || !ready || !camera) return;
+  if (state !== 'LOADING' || !consent || !ready || !camera) return;
   setStatus(ES.ready);
   announce(ES.ready);
   state = 'COUNTING';
@@ -313,6 +456,7 @@ function maybeStartCounting(): void {
   guidance.reset(now);
   quietUntil = now + CONFIG.HINT_MIN_INTERVAL_MS;
   startFrameLoop();
+  void feedback.flush();
 }
 
 async function loadModel(): Promise<void> {
@@ -349,10 +493,14 @@ function startFrameLoop(): void {
   const tick = (): void => {
     schedule();
     // Drop frames while the worker is busy, paused or hidden; never queue.
-    if (workerBusy || paused || document.hidden || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    if (workerBusy || paused() || document.hidden || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     workerBusy = true;
     createImageBitmap(video)
-      .then((bitmap) => send({ type: 'frame', frameId: ++frameId, bitmap }, [bitmap]))
+      .then((bitmap) => {
+        // Keep a copy for a possible "Incorrecto" photo (only with consent).
+        if (consent?.photo) snapshot.capture(bitmap, bitmap.width, bitmap.height);
+        send({ type: 'frame', frameId: ++frameId, bitmap }, [bitmap]);
+      })
       .catch((e: unknown) => {
         workerBusy = false;
         devError('createImageBitmap failed:', e);
@@ -365,11 +513,12 @@ function main(): void {
   document.title = APP_NAME;
   initAnnouncer(ui.live, ui.alert, () => settings.appVoice);
   if (DEV) ui.devInfo.hidden = false;
+  if (!CONFIG.REPORT_ENDPOINT) devLog('WARNING: CONFIG.REPORT_ENDPOINT is empty; reports are disabled');
   wireControls();
   keepScreenOn();
 
   setStatus(ES.loadingModel);
-  announce(ES.loadingModel);
+  if (consent) announce(ES.loadingModel);
 
   startCamera(ui.video)
     .then((c) => {
@@ -387,6 +536,9 @@ function main(): void {
     });
 
   loadModel().catch((e: unknown) => failModel(e instanceof Error ? e.message : String(e)));
+
+  // First run: ask for consent while the model downloads.
+  if (!consent) void firstRunConsent();
 }
 
 main();

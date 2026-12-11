@@ -9,9 +9,18 @@ Write down the phone model, Chrome version, date and result (OK / FAIL + note) f
 
 Settings → Accessibility → TalkBack → On. Cover the screen or turn brightness to zero.
 
-### 1.1 Open and load
-- [ ] Open the link. TalkBack reads "Cargando el modelo. Espera un momento."
+### 1.0 First run: consent (clear site data first: Chrome → ⋮ → Settings → Site settings → All sites → the site → Clear)
 - [ ] The camera permission prompt appears; allow it (once).
+- [ ] TalkBack reads the intro ("Esta es una versión de prueba…") followed by the speech-recognition question.
+- [ ] The three zones are now "Repetir pregunta" (top), "Sí" (bottom-left), "No" (bottom-right).
+- [ ] "Repetir pregunta" reads the question again.
+- [ ] Questions in order: reconocimiento de voz → foto → notas de voz → colección pública.
+- [ ] Answer **No** to the photo question: the colección pública question is skipped.
+- [ ] After the last answer, the zones return to Repetir total / Correcto / Incorrecto and "Billetes HN listo…" is read.
+- [ ] Reload the page: consent is **not** asked again.
+
+### 1.1 Open and load
+- [ ] Open the link. TalkBack reads "Cargando el modelo. Espera un momento." (from the second visit on).
 - [ ] TalkBack reads "Billetes HN listo. Prototipo de prueba: puede equivocarse. Apunta la cámara a los billetes."
 - [ ] The screen does not turn off while the app is open (wait 2+ minutes).
 
@@ -20,7 +29,7 @@ Swipe right from the top, one element at a time. Expected order and spoken names
 - [ ] 1. "Repetir total, botón"
 - [ ] 2. "Correcto, botón"
 - [ ] 3. "Incorrecto, botón"
-- [ ] 4. *(stage 5)* "Reportar un problema por voz, botón"
+- [ ] 4. "Reportar un problema por voz, botón"
 - [ ] 5. "Encender luz, botón" (only on phones with a torch)
 - [ ] 6. "Ajustes, botón"
 - [ ] Nothing else is reachable: no camera preview, no duplicate total or status text.
@@ -38,8 +47,27 @@ Swipe right from the top, one element at a time. Expected order and spoken names
 ### 1.4 Main zones (double tap with TalkBack)
 - [ ] "Repetir total" before any total: "Todavía no he contado billetes. Apunta la cámara a los billetes."
 - [ ] "Repetir total" after a total: the last total is read again (with "¿Es correcto?" if not answered yet).
-- [ ] "Correcto" after a total: "Gracias." *(stage 5: also sends a report)*
-- [ ] "Incorrecto" after a total: "Gracias." *(stage 5: asks for the right amount)*
+- [ ] "Correcto" / "Incorrecto" before any total: "Todavía no he contado billetes…"
+- [ ] "Correcto" after a total: "Gracias." (a `confirm` report is sent, see section 4)
+
+### 1.4b Incorrecto
+With speech consent = Sí:
+- [ ] "Incorrecto" after a total: "¿Cuánto tienes? Dilo en voz alta." Then Chrome's listening tone.
+- [ ] Say "ciento setenta": "Entendí 170 lempiras. ¿Es correcto?" with Sí / No zones.
+- [ ] "Sí": "Gracias, tu reporte fue enviado." (or "Gracias." while REPORT_ENDPOINT is empty).
+- [ ] Say nonsense: "No te entendí. ¿Cuánto tienes?…" (one retry).
+- [ ] Answer "No" twice (or fail twice): a field "Cantidad correcta en lempiras" opens with the number keyboard.
+- [ ] Type 170, "Enviar": report sent. Type "abc" or 0: "Escribe un número entre 1 y 10000." and the field stays open.
+- [ ] "Cancelar" (or back gesture): "Reporte cancelado."
+
+With speech consent = No:
+- [ ] "Incorrecto" goes straight to the number field (no microphone).
+
+### 1.4c Voice note
+- [ ] With voice-note consent = No: "Reportar un problema por voz" says "Para enviar notas de voz, activa el permiso en Ajustes."
+- [ ] With consent = Sí: double tap "Reportar un problema por voz": "Habla después del tono. Toca otra vez para terminar." + tone. Speak, then double tap again: report sent / queued.
+- [ ] TalkBack off: long press (≥ 0.8 s) on the top zone: "Habla después del tono. Suelta para terminar." Releasing ends it. A short tap still repeats the total.
+- [ ] A recording stops by itself after 60 s.
 
 ### 1.5 Torch (phones with a torch)
 - [ ] In a dark room: "Está oscuro. Puedes encender la luz en el botón Luz."
@@ -53,7 +81,8 @@ Swipe right from the top, one element at a time. Expected order and spoken names
 - [ ] While the dialog is open, no totals or hints are spoken.
 - [ ] "Cerrar ajustes" (or the back gesture) closes it; focus returns to "Ajustes".
 - [ ] Turn "Vibración" off: totals and hints no longer vibrate. The setting survives a reload.
-- [ ] *(stage 5)* Permisos, código de participante.
+- [ ] "Permisos": closes Ajustes and asks the consent questions again (without the intro), then "Listo. Puedes cambiar estas respuestas en Ajustes, Permisos."
+- [ ] "Código de participante: P, …": double tap reads the code letter by letter.
 
 ## 2. TalkBack OFF, app voice ON
 
@@ -69,8 +98,17 @@ Swipe right from the top, one element at a time. Expected order and spoken names
 - [ ] Browser zoom / Android font size at maximum: text grows, nothing overlaps the three zones.
 - [ ] Android "High contrast text" / `prefers-contrast: more`: thicker borders, dimmer camera preview.
 
-## 4. Later stages
+## 4. Reports (needs REPORT_ENDPOINT configured; see README)
 
-- *(stage 5)* Consent flow, reports, voice notes, offline queue.
+- [ ] Correcto → one row in the `reportes` sheet, type `confirm`, no files.
+- [ ] Incorrecto with photo consent → row with `correctTotal`, JPEG in the Drive folder showing the bills that were counted. Open the JPEG's details in Drive: no location / camera EXIF.
+- [ ] Same with public-collection consent → JPEG in `publico/`.
+- [ ] Incorrecto with photo consent = No → row without an image.
+- [ ] Voice note → `.webm` file in the folder, playable.
+- [ ] Airplane mode, then Incorrecto: "Sin internet. Lo enviaré después." Turn the network back on: the report arrives within a few seconds (or at the next app start).
+- [ ] Run `runDeleteParticipant` with your code: your rows and files disappear.
+
+## 5. Later stages
+
 - *(stage 6)* Developer layer and benchmark: ms per frame for both models at 320 / 416 / 640, on a WebGPU phone and a WASM-only phone.
 - *(stage 7)* Offline after first load; deployed URL.

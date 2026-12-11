@@ -34,6 +34,43 @@ export const ES = {
   settingVibration: 'Vibración',
   settingsClose: 'Cerrar ajustes',
   appVoiceUnavailable: 'Este navegador no tiene voz. Se usará el lector de pantalla.',
+  settingsPermissions: 'Permisos',
+  participantCodeLabel: (code: string) => `Código de participante: ${code}`,
+  participantCodeSpoken: (spelled: string) => `Tu código de participante es: ${spelled}. Úsalo si quieres pedir que borremos tus datos.`,
+
+  // Consent (8). Approved wording; do not change without the maintainer.
+  consentIntro: 'Esta es una versión de prueba. Puede equivocarse: no la uses como única forma de verificar pagos o vueltos.',
+  consentQSpeech:
+    'Para entender cuánto dinero tienes cuando el conteo falla, la app usa el reconocimiento de voz de Google, que envía tu voz a sus servidores. ¿Aceptas usarlo?',
+  consentQPhoto: '¿Aceptas enviar una foto cuando el conteo falle, para mejorar la app? Las fotos solo deben mostrar billetes.',
+  consentQVoiceNote: '¿Aceptas enviar notas de voz cuando reportes un problema?',
+  consentQPublic: '¿Aceptas que tus fotos se incluyan en una colección pública para investigación?',
+  consentSaved: 'Listo. Puedes cambiar estas respuestas en Ajustes, Permisos.',
+  yes: 'Sí',
+  no: 'No',
+  repeatQuestion: 'Repetir pregunta',
+
+  // Reports (9).
+  askAmount: '¿Cuánto tienes? Dilo en voz alta.',
+  heardAmount: (n: number) => `Entendí ${n} ${n === 1 ? 'lempira' : 'lempiras'}. ¿Es correcto?`,
+  notUnderstood: 'No te entendí.',
+  typeAmount: 'Escribe la cantidad correcta en lempiras y toca Enviar.',
+  amountFieldLabel: 'Cantidad correcta en lempiras',
+  amountInvalid: 'Escribe un número entre 1 y 10000.',
+  send: 'Enviar',
+  cancel: 'Cancelar',
+  reportCancelled: 'Reporte cancelado.',
+  reportSent: 'Gracias, tu reporte fue enviado.',
+  reportQueued: 'Sin internet. Lo enviaré después.',
+  voiceNoteButton: 'Reportar un problema por voz',
+  /** Visible icon of the voice-note button (its accessible name is voiceNoteButton). */
+  voiceNoteIcon: '🎤',
+  reportFailed: 'No pude enviar el reporte.',
+  voiceNoteNeedsConsent: 'Para enviar notas de voz, activa el permiso en Ajustes.',
+  voiceNoteStartHold: 'Habla después del tono. Suelta para terminar.',
+  voiceNoteStartTap: 'Habla después del tono. Toca otra vez para terminar.',
+  errMicDenied: 'No tengo permiso para usar el micrófono.',
+  errVoiceNote: 'No pude grabar la nota de voz.',
 
   // Totals (6.5). Assembled by src/counting/phrase.ts.
   total: (total: number, list: string) => `Tienes ${total} ${total === 1 ? 'lempira' : 'lempiras'}: ${list}.`,
