@@ -21,6 +21,7 @@ export interface Layout {
   closeSettings: HTMLButtonElement;
   permissions: HTMLButtonElement;
   participantCode: HTMLButtonElement;
+  sourceLink: HTMLAnchorElement;
   amountDialog: HTMLDialogElement;
   amountForm: HTMLFormElement;
   amountInput: HTMLInputElement;
@@ -94,6 +95,7 @@ export function buildLayout(root: HTMLElement): Layout {
   const vibRow = switchRow('set-vibration', ES.settingVibration);
   const permissions = button('btn-permissions', 'dialog-button', ES.settingsPermissions);
   const participantCode = button('btn-participant', 'dialog-button code', '');
+  const sourceLink = el('a', { class: 'dialog-link', target: '_blank', rel: 'noopener' }, ES.sourceCode);
   const closeSettings = button('btn-close-settings', 'dialog-close', ES.settingsClose);
   dialog.append(
     el('h2', { id: 'settings-title' }, ES.settingsTitle),
@@ -101,6 +103,7 @@ export function buildLayout(root: HTMLElement): Layout {
     vibRow.row,
     permissions,
     participantCode,
+    sourceLink,
     closeSettings,
   );
 
@@ -145,6 +148,7 @@ export function buildLayout(root: HTMLElement): Layout {
     closeSettings,
     permissions,
     participantCode,
+    sourceLink,
     amountDialog,
     amountForm,
     amountInput,

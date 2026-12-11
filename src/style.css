@@ -219,6 +219,15 @@ dialog h2 {
   width: 100%;
 }
 
+.dialog-link {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  margin-top: 1rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+
 .code {
   font-family: ui-monospace, monospace;
   letter-spacing: 0.1em;

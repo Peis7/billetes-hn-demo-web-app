@@ -656,8 +656,21 @@ function startFrameLoop(): void {
   schedule();
 }
 
+/** Offline support (production builds only; the dev server has no sw.js). */
+function registerServiceWorker(): void {
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  navigator.serviceWorker
+    .register(`${BASE}sw.js`, { scope: BASE })
+    .then((reg) => devLog('service worker registered', reg.scope))
+    .catch((e: unknown) => devError('service worker failed:', e));
+  // Ask the browser not to evict the cached model and runtime under storage pressure.
+  void navigator.storage?.persist?.().then((p) => devLog('persistent storage:', p));
+}
+
 function main(): void {
   document.title = APP_NAME;
+  ui.sourceLink.href = CONFIG.SOURCE_URL;
+  registerServiceWorker();
   initAnnouncer(ui.live, ui.alert, () => settings.appVoice);
   if (DEV) setupDevPanel();
   if (!CONFIG.REPORT_ENDPOINT) devLog('WARNING: CONFIG.REPORT_ENDPOINT is empty; reports are disabled');

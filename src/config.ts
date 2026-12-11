@@ -13,6 +13,8 @@ export const CONFIG = {
   LONG_PRESS_MS: 800,
   MAX_VOICE_NOTE_S: 60,
   REPORT_ENDPOINT: '',
+  /** Public source code (AGPL-3.0 requires offering it to users). */
+  SOURCE_URL: 'https://github.com/Peis7/billetes-hn-demo-web-app',
 
   // Values from REQUIREMENTS.md §6.4 that were not in §12 (same numbers).
   /** The same hint is never repeated within this time. */

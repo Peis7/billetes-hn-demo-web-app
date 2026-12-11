@@ -35,6 +35,7 @@ export const ES = {
   settingsClose: 'Cerrar ajustes',
   appVoiceUnavailable: 'Este navegador no tiene voz. Se usará el lector de pantalla.',
   settingsPermissions: 'Permisos',
+  sourceCode: 'Código fuente (licencia AGPL-3.0)',
   participantCodeLabel: (code: string) => `Código de participante: ${code}`,
   participantCodeSpoken: (spelled: string) => `Tu código de participante es: ${spelled}. Úsalo si quieres pedir que borremos tus datos.`,
 

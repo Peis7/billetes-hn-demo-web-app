@@ -135,6 +135,17 @@ Open `…/billetes-hn-demo-web-app/?dev=1` (stays on until `?dev=0`).
 
 (320 / 416 rows need models exported with `dynamic=True` or at those sizes.)
 
-## 6. Later stages
+## 6. Offline, install and updates (deployed URL)
 
-- *(stage 7)* Offline after first load; deployed URL.
+- [ ] Open the app online once and wait for "listo". Then airplane mode, close the tab, open the link again: the app loads, says "listo" and counts.
+- [ ] Offline, Incorrecto: no microphone; the number field opens directly. The report is queued ("Sin internet…") and arrives after the connection returns.
+- [ ] Chrome ⋮ → "Agregar a la pantalla principal" / "Instalar app": icon (yellow bill on black) and name "Billetes HN". The installed app opens full screen and works offline.
+- [ ] After a new deploy, open the app online: the new version loads on the first open (no need to clear site data).
+- [ ] Ajustes → "Código fuente (licencia AGPL-3.0)" opens the GitHub repo.
+
+## 7. Performance targets (REQUIREMENTS §14)
+
+- [ ] First load on 4G ≤ 10 s (record the time from opening the link to "listo"). Note: the model (~10 MB) and the ONNX Runtime WASM (~7 MB compressed) are both downloaded.
+- [ ] Cached load ≤ 3 s.
+- [ ] Bills stable in front of the camera → total announced in ≤ 2 s on a mid-range phone.
+- [ ] TalkBack never freezes while counting.

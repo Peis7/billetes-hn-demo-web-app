@@ -21,7 +21,60 @@ npm run inspect-model  # print real input/output shapes + class names of the .on
 ```
 
 Phones need HTTPS for the camera: test on the deployed URL (every push to `main` deploys
-via `.github/workflows/deploy.yml`).
+via `.github/workflows/deploy.yml`, after `npm test` and `npm run build` pass).
+
+## Deployment (GitHub Pages)
+
+One-time setup: repo *Settings → Pages → Source: GitHub Actions* (ignore the suggested
+starter workflows; this repo has its own). The base path `/billetes-hn-demo-web-app/` is
+set in `vite.config.ts` (`REPO_BASE`): change it if the repo is renamed.
+
+## Offline and updates
+
+- A service worker (`dist/sw.js`, generated at build time from `src/sw/sw-template.js`)
+  precaches the app and the ONNX Runtime `.wasm`; the app caches the model it uses
+  (Cache API). After the first visit, counting works with no connection.
+- Page loads are network-first: when online, a new deploy is used immediately.
+- The app can be installed ("Agregar a pantalla principal"); name and icons come from the
+  build (`APP_NAME` in `src/i18n/es.ts`, icons from `scripts/make-icons.mjs`).
+- Without internet: speech recognition is skipped (number keyboard instead) and reports are
+  queued on the phone and sent later.
+
+## Project layout
+
+```
+src/
+  main.ts               bootstrap + state machine
+  camera.ts, wake-lock.ts
+  inference/            worker (ONNX Runtime), pre/post-processing, model cache, ONNX reader
+  counting/             scene stability, framing hints, Spanish phrases
+  a11y/                 announcer (live region / app voice), haptics
+  feedback/             consent, reports, offline queue, voice notes, number parser
+  ui/                   layout (three zones, dialogs), yes/no prompt
+  dev/                  developer layer (?dev=1), benchmark
+  i18n/es.ts            ALL user-facing text
+  config.ts             thresholds and settings (ask before changing thresholds)
+  sw/sw-template.js     service worker template
+apps-script/Code.gs     reports backend (deployed separately)
+public/models/          .onnx models + manifest.json
+tests/                  Vitest unit tests
+```
+
+## Models
+
+`public/models/manifest.json` lists the models; the developer layer switches between them.
+
+```bash
+# Maintainer, in Python (Ultralytics):
+YOLO("yolo26n_billetes_hn_best.pt").export(format="onnx", imgsz=640)  # YOLO26: end-to-end, [1, 300, 6]
+YOLO("yolo11n_billetes_hn_best.pt").export(format="onnx", imgsz=640)  # YOLO11: raw, [1, 13, 8400] + NMS
+```
+
+Then run `npm run inspect-model`: it checks the output shape against the manifest `type`
+and the class order against the manifest (it must match the training `data.yaml`; the
+current models use `L1, L10, L100, L2, L20, L200, L5, L50, L500`). To test input sizes
+320 / 416 in the developer layer, export with `dynamic=True` (or add separate models).
+Never commit `.pt` files (they are git-ignored and removed from the build).
 
 - Spec: `REQUIREMENTS.md`. Manual test plan: `TESTING.md`.
 - All user-facing text (Spanish) is in `src/i18n/es.ts`. Thresholds are in `src/config.ts`.
