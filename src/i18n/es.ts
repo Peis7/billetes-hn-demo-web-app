@@ -91,4 +91,51 @@ export const ES = {
     }.`,
   hintDark: 'Está oscuro. Puedes encender la luz en el botón Luz.',
   hintUnsure: 'Acomoda los billetes, no estoy seguro.',
+
+  // Developer layer (?dev=1), seen by collaborators and helpers.
+  dev: {
+    panel: 'Panel de desarrollo',
+    model: 'Modelo',
+    inputSize: 'Tamaño de entrada',
+    sizeFixed: (px: number) => `Este modelo solo acepta ${px} px. Para 320 o 416, expórtalo con dynamic=True.`,
+    confidence: 'Confianza (CONFIANZA)',
+    iou: 'IoU de NMS',
+    iouOnlyRaw: 'Solo para modelos sin NMS integrado (YOLO11).',
+    stable: 'Cuadros estables (ESTABLE)',
+    areaMin: 'Área mínima por billete (%)',
+    resetTuning: 'Restablecer valores',
+    helperMode: 'Modo ayudante (oculta los controles)',
+    benchmark: 'Benchmark: 50 inferencias',
+    benchmarkRunning: 'Midiendo…',
+    benchmarkResult: (median: number, p90: number, size: number, backend: string) =>
+      `Mediana ${median} ms, p90 ${p90} ms (${size} px, ${backend})`,
+    benchmarkFailed: 'El benchmark falló.',
+    benchmarkReportSent: 'Resultado enviado como reporte.',
+    switching: 'Cambiando de modelo…',
+    noEndpoint: 'AVISO: REPORT_ENDPOINT vacío, no se envían reportes.',
+    modelError: (detail: string) => `ERROR DE MODELO\n${detail}`,
+    stats: (s: {
+      model: string;
+      version: string;
+      type: string;
+      size: number;
+      backend: string;
+      cached: boolean;
+      loadMs: number;
+      warmupMs: number;
+      lastMs: number;
+      avgMs: number;
+      fps: number;
+      detections: string;
+      state: string;
+      scene: string;
+    }) =>
+      [
+        `${s.model} ${s.version} (${s.type}) ${s.size} px`,
+        `backend: ${s.backend}  caché: ${s.cached ? 'sí' : 'no'}  carga ${s.loadMs} ms  warm-up ${s.warmupMs} ms`,
+        `inferencia ${s.lastMs} ms (prom. 30: ${s.avgMs})  ${s.fps} fps`,
+        `detecciones: ${s.detections || '-'}`,
+        `estado ${s.state}  ${s.scene}`,
+      ].join('\n'),
+  },
 } as const;

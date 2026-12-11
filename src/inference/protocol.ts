@@ -25,7 +25,20 @@ export interface FrameMsg {
   bitmap: ImageBitmap;
 }
 
-export type ToWorker = InitMsg | FrameMsg;
+/** Dev: change NMS IoU without reloading the model. */
+export interface OptionsMsg {
+  type: 'options';
+  nmsIou: number;
+}
+
+/** Dev: run the model `runs` times on one frame and report the timings. */
+export interface BenchmarkMsg {
+  type: 'benchmark';
+  runs: number;
+  bitmap: ImageBitmap;
+}
+
+export type ToWorker = InitMsg | FrameMsg | OptionsMsg | BenchmarkMsg;
 
 export interface OutputInfo {
   name: string;
@@ -48,6 +61,9 @@ export interface ReadyMsg {
   outputs: OutputInfo[];
   /** Class names stored in the ONNX metadata (null if absent). */
   modelClasses: string[] | null;
+  /** Declared input shape (null dims = dynamic), e.g. [1, 3, 640, 640]. */
+  inputDims: (number | null)[] | null;
+  inputSize: number;
   loadMs: number;
   warmupMs: number;
 }
@@ -75,4 +91,11 @@ export interface ErrorMsg {
   detail: string;
 }
 
-export type FromWorker = ProgressMsg | ReadyMsg | ResultMsg | ErrorMsg;
+export interface BenchmarkResultMsg {
+  type: 'benchmark-result';
+  /** Inference time of each run, ms (pre-processing excluded). */
+  timesMs: number[];
+  inputSize: number;
+}
+
+export type FromWorker = ProgressMsg | ReadyMsg | ResultMsg | ErrorMsg | BenchmarkResultMsg;

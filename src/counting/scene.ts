@@ -35,11 +35,22 @@ export function signatureOf(classNames: readonly string[]): string {
   return [...classNames].sort().join(',');
 }
 
+/** Detections that count as bills: big enough and score >= CONFIANZA. */
+export function countedDetections(
+  detections: readonly Detection[],
+  cfg: Pick<SceneConfig, 'confianza' | 'areaMinPct'>,
+  frameW: number,
+  frameH: number,
+): Detection[] {
+  return detections.filter((d) => d.score >= cfg.confianza && boxAreaPct(d, frameW, frameH) >= cfg.areaMinPct);
+}
+
 export class SceneCounter {
   /** Recent signatures; null = an "unsure" frame (never matches). */
   private window: (string | null)[] = [];
   private lastAnnounced: string | null = null;
 
+  /** `cfg` is read on every frame, so the dev panel can tune it live. */
   constructor(private readonly cfg: SceneConfig) {}
 
   /** Forget the window and the last total (e.g. after the model changes). */
@@ -51,12 +62,12 @@ export class SceneCounter {
   push(detections: readonly Detection[], frameW: number, frameH: number): SceneResult {
     const { confianza, confianzaBaja, areaMinPct, estable, estableRatio } = this.cfg;
     const big = detections.filter((d) => boxAreaPct(d, frameW, frameH) >= areaMinPct);
-    const sure = big.filter((d) => d.score >= confianza);
+    const sure = countedDetections(big, { confianza, areaMinPct }, frameW, frameH);
     const unsure = big.some((d) => d.score >= confianzaBaja && d.score < confianza);
 
     const sig = unsure ? null : signatureOf(sure.map((d) => d.className));
     this.window.push(sig);
-    if (this.window.length > estable) this.window.shift();
+    while (this.window.length > estable) this.window.shift();
     if (sig === null) return { kind: 'unsure' };
 
     // Count of the current signature in the window (out of ESTABLE, not of the

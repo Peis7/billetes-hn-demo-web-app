@@ -22,6 +22,8 @@ export interface Report {
   imageBase64?: string;
   audioBase64?: string;
   publicDatasetConsent: boolean;
+  /** Only for type "benchmark" (dev layer). */
+  benchmark?: { runs: number; medianMs: number; p90Ms: number; meanMs: number; minMs: number; maxMs: number };
 }
 
 export interface ReportContext {
@@ -51,6 +53,7 @@ export function buildReport(
     imageBase64?: string;
     audioBase64?: string;
     publicDatasetConsent?: boolean;
+    benchmark?: Report['benchmark'];
     now?: Date;
   } = {},
 ): Report {
@@ -74,6 +77,7 @@ export function buildReport(
   if (extra.correctTotal !== undefined) r.correctTotal = extra.correctTotal;
   if (extra.imageBase64) r.imageBase64 = extra.imageBase64;
   if (extra.audioBase64) r.audioBase64 = extra.audioBase64;
+  if (extra.benchmark) r.benchmark = { ...extra.benchmark };
   return r;
 }
 

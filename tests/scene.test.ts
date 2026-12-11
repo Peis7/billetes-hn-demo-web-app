@@ -75,3 +75,30 @@ describe('SceneCounter', () => {
     expect(r[5]!.kind === 'announce' && r[5]!.detections.map((d) => d.className)).toEqual(['L100']);
   });
 });
+
+import { countedDetections } from '../src/counting/scene';
+
+describe('live tuning', () => {
+  it('shrinking ESTABLE trims the window at once', () => {
+    const live = { ...cfg };
+    const s = new SceneCounter(live);
+    feed(s, 5, () => [det('L20')]); // 5 x L20 in a window of 8
+    live.estable = 3; // now needs ceil(3 * 0.7) = 3 of the last 3
+    // Window is trimmed to the last 3 frames on the next push: 2 x L20 + 1 x L100.
+    expect(s.push([det('L100')], W, H).kind).toBe('pending');
+    expect(s.push([det('L100')], W, H).kind).toBe('pending');
+    expect(s.push([det('L100')], W, H)).toMatchObject({ kind: 'announce', total: 100 });
+  });
+  it('a lower CONFIANZA takes effect on the next frame', () => {
+    const live = { ...cfg, estable: 1, estableRatio: 1 };
+    const s = new SceneCounter(live);
+    expect(s.push([det('L100', 0.4)], W, H).kind).toBe('unsure');
+    live.confianza = 0.35;
+    expect(s.push([det('L100', 0.4)], W, H)).toMatchObject({ kind: 'announce', total: 100 });
+  });
+  it('countedDetections applies score and area', () => {
+    const tiny: [number, number, number, number] = [0, 0, 50, 50];
+    const d = countedDetections([det('L100'), det('L50', 0.3), det('L5', 0.9, tiny)], { confianza: 0.45, areaMinPct: 1 }, W, H);
+    expect(d.map((x) => x.className)).toEqual(['L100']);
+  });
+});

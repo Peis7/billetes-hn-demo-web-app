@@ -136,3 +136,13 @@ describe('offline queue', () => {
     expect(q.items).toHaveLength(0);
   });
 });
+
+describe('benchmark report', () => {
+  it('carries the timing summary and no total', () => {
+    const b = { runs: 50, medianMs: 120.5, p90Ms: 140, meanMs: 122, minMs: 110, maxMs: 160 };
+    const r = buildReport(ctx, 'benchmark', null, { benchmark: b });
+    expect(r.type).toBe('benchmark');
+    expect(r.predicted).toBeNull();
+    expect(r.benchmark).toEqual(b);
+  });
+});

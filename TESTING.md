@@ -108,7 +108,33 @@ With speech consent = No:
 - [ ] Airplane mode, then Incorrecto: "Sin internet. Lo enviaré después." Turn the network back on: the report arrives within a few seconds (or at the next app start).
 - [ ] Run `runDeleteParticipant` with your code: your rows and files disappear.
 
-## 5. Later stages
+## 5. Developer layer (`?dev=1`)
 
-- *(stage 6)* Developer layer and benchmark: ms per frame for both models at 320 / 416 / 640, on a WebGPU phone and a WASM-only phone.
+Open `…/billetes-hn-demo-web-app/?dev=1` (stays on until `?dev=0`).
+
+- [ ] Without `?dev=1` (or after `?dev=0`): no boxes, no stats, and TalkBack finds nothing beyond the normal controls.
+- [ ] Boxes over the preview: cyan for each detection with class and score; they turn **green** when that bill is part of the announced total. Boxes line up with the bills (portrait and landscape).
+- [ ] Stats (top-left): model, version, type, input size, backend, cache, load / warm-up ms, inference ms (last + average of 30), fps, detections, state.
+- [ ] "Panel de desarrollo" opens after the main zones in TalkBack order and can be used with TalkBack.
+- [ ] Modelo: switch yolo26n ↔ yolo11n. Stats show the new model; counting continues; nothing is announced to the user.
+- [ ] Tamaño de entrada: with the current 640-only models, 320 and 416 are disabled and a note explains why.
+- [ ] Confianza / ESTABLE / Área mínima: changes apply on the next frames (e.g. ESTABLE 2 → totals come much faster).
+- [ ] IoU de NMS: enabled only for yolo11n.
+- [ ] "Restablecer valores": back to the config.ts defaults.
+- [ ] Benchmark: "Midiendo…", then "Mediana X ms, p90 Y ms (640 px, backend)". Counting resumes afterwards. With REPORT_ENDPOINT set: a `benchmark` row in the sheet.
+- [ ] Modo ayudante: hides the controls; boxes, stats and Benchmark stay. Survives a reload.
+
+### Benchmark table (fill in)
+
+| Phone | Chrome | Backend | Model | Input | Median ms | p90 ms |
+|---|---|---|---|---|---|---|
+| | | webgpu | yolo26n | 640 | | |
+| | | webgpu | yolo11n | 640 | | |
+| | | wasm | yolo26n | 640 | | |
+| | | wasm | yolo11n | 640 | | |
+
+(320 / 416 rows need models exported with `dynamic=True` or at those sizes.)
+
+## 6. Later stages
+
 - *(stage 7)* Offline after first load; deployed URL.

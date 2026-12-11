@@ -13,7 +13,6 @@ export interface Layout {
   settings: HTMLButtonElement;
   total: HTMLElement;
   status: HTMLElement;
-  devInfo: HTMLElement;
   live: HTMLElement;
   alert: HTMLElement;
   dialog: HTMLDialogElement;
@@ -87,10 +86,7 @@ export function buildLayout(root: HTMLElement): Layout {
   const settings = button('btn-settings', 'tool', ES.settings);
   tools.append(voiceNote, torch, settings);
 
-  const devInfo = el('pre', { id: 'dev-info', class: 'dev-info', 'aria-hidden': 'true' });
-  devInfo.hidden = true;
-
-  app.append(video, repeat, correct, incorrect, tools, devInfo);
+  app.append(video, repeat, correct, incorrect, tools);
 
   // Settings dialog (native <dialog>: focus trap and Escape for free).
   const dialog = el('dialog', { id: 'settings-dialog', 'aria-labelledby': 'settings-title' });
@@ -141,7 +137,6 @@ export function buildLayout(root: HTMLElement): Layout {
     settings,
     total,
     status,
-    devInfo,
     live,
     alert,
     dialog,

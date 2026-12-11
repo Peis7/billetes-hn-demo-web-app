@@ -51,6 +51,11 @@ async function warmUp(s: ort.InferenceSession, size: number): Promise<{ ms: numb
 }
 
 async function handleInit(msg: InitMsg): Promise<void> {
+  // Re-init (dev: model or input-size switch): free the old session first, it
+  // matters on phones with little memory. Frames are dropped meanwhile.
+  const old = session;
+  session = null;
+  if (old) await old.release();
   init = msg;
   const t0 = performance.now();
 
@@ -68,15 +73,24 @@ async function handleInit(msg: InitMsg): Promise<void> {
 
   // Class names and declared shapes straight from the file.
   let modelClasses: string[] | null = null;
+  let inputDims: (number | null)[] | null = null;
   try {
     const info = readOnnxInfo(bytes);
     modelClasses = parseUltralyticsNames(info.metadata['names']);
+    const d = info.inputs[0]?.dims;
+    inputDims = d ? d.map((x) => (typeof x === 'number' ? x : null)) : null;
     log(`producer="${info.producer}"`);
     for (const i of info.inputs) log(`declared input  ${i.name} ${formatDims(i.dims)} elemType=${i.elemType}`);
     for (const o of info.outputs) log(`declared output ${o.name} ${formatDims(o.dims)} elemType=${o.elemType}`);
     log('metadata keys:', Object.keys(info.metadata).join(', '));
   } catch (e) {
     log('could not read ONNX metadata (continuing):', errText(e));
+  }
+
+  // A model exported with a fixed size cannot run at another size.
+  const fixed = inputDims?.[2];
+  if (typeof fixed === 'number' && fixed !== msg.inputSize) {
+    throw new Error(`model input is fixed at ${fixed}px, cannot run at ${msg.inputSize}px (export with dynamic=True)`);
   }
 
   // WebGPU first, WASM fallback. A backend only counts if warm-up also works.
@@ -114,6 +128,8 @@ async function handleInit(msg: InitMsg): Promise<void> {
         inputNames: [...s.inputNames],
         outputs: warm.outputs,
         modelClasses,
+        inputDims,
+        inputSize: msg.inputSize,
         loadMs,
         warmupMs: warm.ms,
       });
@@ -174,11 +190,50 @@ async function handleFrame(frameId: number, bitmap: ImageBitmap): Promise<void> 
   }
 }
 
+async function handleBenchmark(runs: number, bitmap: ImageBitmap): Promise<void> {
+  // Wait for the frame in flight (main pauses new frames before benchmarking).
+  while (busy) await new Promise((r) => setTimeout(r, 10));
+  if (!session || !init || !ctx || !input) {
+    bitmap.close();
+    post({ type: 'error', scope: 'frame', detail: 'benchmark: model not ready' });
+    return;
+  }
+  busy = true;
+  try {
+    const size = init.inputSize;
+    const { rgba } = drawLetterbox(ctx, bitmap, bitmap.width, bitmap.height, size);
+    bitmap.close();
+    rgbaToNchw(rgba, size, input);
+    const tensor = new ort.Tensor('float32', input, [1, 3, size, size]);
+    const feeds = { [session.inputNames[0]!]: tensor };
+    const timesMs: number[] = [];
+    for (let i = 0; i < runs; i++) {
+      const t = performance.now();
+      await session.run(feeds);
+      timesMs.push(performance.now() - t);
+    }
+    post({ type: 'benchmark-result', timesMs, inputSize: size });
+  } catch (e) {
+    post({ type: 'error', scope: 'frame', detail: `benchmark: ${errText(e)}` });
+  } finally {
+    busy = false;
+  }
+}
+
 self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const msg = ev.data;
-  if (msg.type === 'init') {
-    handleInit(msg).catch((e: unknown) => post({ type: 'error', scope: 'model', detail: errText(e) }));
-  } else if (msg.type === 'frame') {
-    void handleFrame(msg.frameId, msg.bitmap);
+  switch (msg.type) {
+    case 'init':
+      handleInit(msg).catch((e: unknown) => post({ type: 'error', scope: 'model', detail: errText(e) }));
+      break;
+    case 'frame':
+      void handleFrame(msg.frameId, msg.bitmap);
+      break;
+    case 'options':
+      if (init) init = { ...init, nmsIou: msg.nmsIou };
+      break;
+    case 'benchmark':
+      void handleBenchmark(msg.runs, msg.bitmap);
+      break;
   }
 };

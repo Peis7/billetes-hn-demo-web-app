@@ -15,8 +15,13 @@ import { safeLocalStorage } from './storage';
 import { DEV, devLog, devError } from './dev/mode';
 import type { FromWorker, ReadyMsg, ResultMsg, ToWorker } from './inference/protocol';
 import type { Detection } from './inference/detection';
-import { SceneCounter } from './counting/scene';
-import { Guidance, HintLimiter, type Hint } from './counting/guidance';
+import { SceneCounter, countedDetections, type SceneConfig } from './counting/scene';
+import { DevPanel, type Tuning } from './dev/panel';
+import { clearBoxes, drawBoxes } from './dev/overlay';
+import { summarize } from './dev/stats';
+import { buildReport } from './feedback/report';
+import type { Manifest } from './models/manifest';
+import { Guidance, HintLimiter, type GuidanceConfig, type Hint } from './counting/guidance';
 import { totalPhrase } from './counting/phrase';
 import { getParticipantCode, loadConsent, runConsentQuestions, saveConsent, spellCode, NO_CONSENT, type Consent } from './feedback/consent';
 import { FeedbackController } from './feedback/controller';
@@ -75,22 +80,33 @@ function resume(reason: string): void {
 }
 
 // ---- Counting and guidance -----------------------------------------------------------
-const scene = new SceneCounter({
+// Mutable copies of the CONFIG defaults: the dev panel tunes them live.
+// (CONFIG itself is never changed.)
+const defaultTuning = (): Tuning => ({
   confianza: CONFIG.CONFIANZA,
-  confianzaBaja: CONFIG.CONFIANZA_BAJA,
-  areaMinPct: CONFIG.AREA_MIN_PCT,
+  nmsIou: CONFIG.NMS_IOU,
   estable: CONFIG.ESTABLE,
-  estableRatio: CONFIG.ESTABLE_RATIO,
+  areaMinPct: CONFIG.AREA_MIN_PCT,
 });
-const guidance = new Guidance({
+const tuning: Tuning = defaultTuning();
+const sceneCfg: SceneConfig = {
+  confianza: tuning.confianza,
+  confianzaBaja: CONFIG.CONFIANZA_BAJA,
+  areaMinPct: tuning.areaMinPct,
+  estable: tuning.estable,
+  estableRatio: CONFIG.ESTABLE_RATIO,
+};
+const guidanceCfg: GuidanceConfig = {
   noBillsMs: CONFIG.NO_BILLS_HINT_MS,
   acercaMaxPct: CONFIG.ACERCA_MAX_PCT,
   alejaMinPct: CONFIG.ALEJA_MIN_PCT,
   edgeMarginPct: CONFIG.EDGE_MARGIN_PCT,
   oscuroLuma: CONFIG.OSCURO_LUMA,
-  areaMinPct: CONFIG.AREA_MIN_PCT,
+  areaMinPct: tuning.areaMinPct,
   confianzaBaja: CONFIG.CONFIANZA_BAJA,
-});
+};
+const scene = new SceneCounter(sceneCfg);
+const guidance = new Guidance(guidanceCfg);
 const hintLimiter = new HintLimiter(CONFIG.HINT_MIN_INTERVAL_MS, CONFIG.HINT_REPEAT_MS);
 /** No hints before this time, so they don't cut off "ready" or a total being read. */
 let quietUntil = 0;
@@ -117,9 +133,12 @@ function speakTotal(withQuestion: boolean): void {
   announce(withQuestion ? `${lastTotal.phrase} ${ES.askCorrect}` : lastTotal.phrase, 'total');
 }
 
-/** Runs scene counting + guidance for one frame. Returns a dev-info line. */
-function onResult(msg: ResultMsg, now: number): string {
-  if ((state !== 'COUNTING' && state !== 'CONFIRMING') || paused()) return '';
+/**
+ * Runs scene counting + guidance for one frame. Returns a dev-info line and the
+ * detections that belong to the announced result (green boxes in dev mode).
+ */
+function onResult(msg: ResultMsg, now: number): { line: string; counted: Detection[] } {
+  if ((state !== 'COUNTING' && state !== 'CONFIRMING') || paused()) return { line: '', counted: [] };
   const r = scene.push(msg.detections, msg.frameW, msg.frameH);
   if (r.kind === 'announce') {
     const phrase = totalPhrase(r.counts)!;
@@ -139,7 +158,7 @@ function onResult(msg: ResultMsg, now: number): string {
     haptics.total();
     quietUntil = now + CONFIG.HINT_MIN_INTERVAL_MS;
     devLog('announce', r.signature, r.total);
-    return `scene: ANNOUNCE ${r.signature}`;
+    return { line: `scene: ANNOUNCE ${r.signature}`, counted: r.detections };
   }
   let hintLine = '';
   // While the announced bills are still in view, framing is fine: stay quiet.
@@ -166,7 +185,10 @@ function onResult(msg: ResultMsg, now: number): string {
     }
   }
   const last = lastTotal ? `  last: ${ES.totalShort(lastTotal.total)}` : '';
-  return `scene: ${r.kind}${'signature' in r ? ' ' + r.signature : ''}  luma ${msg.luma.toFixed(0)}${last}${hintLine}`;
+  return {
+    line: `scene: ${r.kind}${'signature' in r ? ' ' + r.signature : ''}  luma ${msg.luma.toFixed(0)}${last}${hintLine}`,
+    counted: r.kind === 'stable' ? countedDetections(msg.detections, sceneCfg, msg.frameW, msg.frameH) : [],
+  };
 }
 
 // ---- Feedback ------------------------------------------------------------------------
@@ -178,7 +200,7 @@ function reportContext(): ReportContext | null {
     model: model.id,
     modelVersion: model.entry.version,
     backend: ready.backend,
-    inputSize: model.entry.inputSize,
+    inputSize: ready.inputSize,
     device: navigator.userAgent,
   };
 }
@@ -350,25 +372,121 @@ function wireControls(): void {
   window.addEventListener('online', () => void feedback.flush());
 }
 
-// ---- Inference stats (dev) ---------------------------------------------------------
+// ---- Developer layer (?dev=1) ---------------------------------------------------------
 const recentMs: number[] = [];
 let frames = 0;
 let fpsWindowStart = performance.now();
 let fps = 0;
+let manifest: Manifest | null = null;
+let devPanel: DevPanel | null = null;
+/** Model/size switch in progress (dev), and what to go back to if it fails. */
+let switching: { previous: { id: string; size: number }; reverting: boolean } | null = null;
+let benchmarking = false;
 
-function renderDevInfo(lastMs: number, lastDims: string, dets: readonly Detection[], extra: string): void {
-  if (!DEV || !ready || !model) return;
+function renderDevInfo(lastMs: number, dets: readonly Detection[], line: string): void {
+  if (!devPanel || !ready || !model) return;
   const avg = recentMs.reduce((a, b) => a + b, 0) / Math.max(1, recentMs.length);
-  ui.devInfo.textContent = [
-    `${model.id} ${model.entry.version} (${model.entry.type}) ${model.entry.inputSize}px`,
-    `backend: ${ready.backend}  cache: ${ready.fromCache ? 'yes' : 'no'}`,
-    `load ${ready.loadMs.toFixed(0)} ms  warm-up ${ready.warmupMs.toFixed(0)} ms`,
-    `inference ${lastMs.toFixed(0)} ms (avg30 ${avg.toFixed(0)})  fps ${fps.toFixed(1)}`,
-    `out ${lastDims}`,
-    `detections (${dets.length}): ${dets.map((d) => `${d.className} ${d.score.toFixed(2)}`).join(', ') || '-'}`,
-    `state ${state}${paused() ? ` (paused: ${[...pauseReasons].join(',')})` : ''}  ${extra}`,
-    CONFIG.REPORT_ENDPOINT ? '' : 'WARNING: REPORT_ENDPOINT empty, reports are not sent',
-  ].join('\n');
+  const pausedNote = paused() ? ` (pausa: ${[...pauseReasons].join(',')})` : '';
+  devPanel.setStats(
+    ES.dev.stats({
+      model: model.id,
+      version: model.entry.version,
+      type: model.entry.type,
+      size: ready.inputSize,
+      backend: ready.backend,
+      cached: ready.fromCache,
+      loadMs: Math.round(ready.loadMs),
+      warmupMs: Math.round(ready.warmupMs),
+      lastMs: Math.round(lastMs),
+      avgMs: Math.round(avg),
+      fps: Math.round(fps * 10) / 10,
+      detections: dets.map((d) => `${d.className} ${d.score.toFixed(2)}`).join(', '),
+      state: state + pausedNote,
+      scene: line,
+    }) + (CONFIG.REPORT_ENDPOINT ? '' : `\n${ES.dev.noEndpoint}`),
+  );
+}
+
+function setupDevPanel(): void {
+  devPanel = new DevPanel(document.getElementById('app')!, ui.video, tuning, {
+    onModel: (id) => {
+      const entry = manifest?.models[id];
+      if (entry) switchModel(id, entry.inputSize);
+    },
+    onInputSize: (size) => {
+      if (model) switchModel(model.id, size);
+    },
+    onTuning: (key) => applyTuning(key),
+    onResetTuning: () => {
+      Object.assign(tuning, defaultTuning());
+      applyTuning('estable');
+      applyTuning('nmsIou');
+    },
+    onBenchmark: () => void runBenchmark(),
+  });
+}
+
+function applyTuning(key: keyof Tuning): void {
+  sceneCfg.confianza = tuning.confianza;
+  sceneCfg.areaMinPct = tuning.areaMinPct;
+  sceneCfg.estable = tuning.estable;
+  guidanceCfg.areaMinPct = tuning.areaMinPct;
+  if (key === 'nmsIou') send({ type: 'options', nmsIou: tuning.nmsIou });
+  if (key === 'estable') scene.reset();
+  devLog('tuning', { ...tuning });
+}
+
+function switchModel(id: string, size: number): void {
+  if (!manifest || !model || !ready || switching) return;
+  switching = { previous: { id: model.id, size: ready.inputSize }, reverting: false };
+  pause('model');
+  devPanel?.setBusy(true);
+  devPanel?.setStats(ES.dev.switching);
+  if (devPanel) clearBoxes(devPanel.canvas);
+  initModel(id, size);
+}
+
+function onSwitchDone(): void {
+  switching = null;
+  scene.reset();
+  recentMs.length = 0;
+  devPanel?.setBusy(false);
+  resume('model');
+}
+
+async function runBenchmark(): Promise<void> {
+  if (!ready || benchmarking || switching) return;
+  benchmarking = true;
+  pause('benchmark');
+  devPanel?.setBusy(true);
+  devPanel?.setBenchmark(ES.dev.benchmarkRunning);
+  try {
+    const bitmap = await createImageBitmap(ui.video);
+    send({ type: 'benchmark', runs: 50, bitmap }, [bitmap]);
+  } catch (e) {
+    devError('benchmark capture failed:', e);
+    endBenchmark(ES.dev.benchmarkFailed);
+  }
+}
+
+function endBenchmark(text: string): void {
+  benchmarking = false;
+  devPanel?.setBenchmark(text);
+  devPanel?.setBusy(false);
+  resume('benchmark');
+}
+
+async function onBenchmarkResult(timesMs: number[], inputSize: number): Promise<void> {
+  const sum = summarize(timesMs);
+  const backend = ready?.backend ?? '?';
+  devLog('benchmark', { ...sum, inputSize, backend, timesMs });
+  let text = ES.dev.benchmarkResult(sum.medianMs, sum.p90Ms, inputSize, backend);
+  const ctx = reportContext();
+  if (ctx && CONFIG.REPORT_ENDPOINT) {
+    const outcome = await feedback.submit(buildReport(ctx, 'benchmark', null, { benchmark: sum }));
+    if (outcome === 'sent') text += ` ${ES.dev.benchmarkReportSent}`;
+  }
+  endBenchmark(text);
 }
 
 // ---- Worker ----------------------------------------------------------------------
@@ -382,7 +500,20 @@ function send(msg: ToWorker, transfer: Transferable[] = []): void {
 
 function failModel(detail: string): void {
   devError('model failed:', detail);
-  if (DEV) ui.devInfo.textContent = `MODEL ERROR\n${detail}`;
+  if (switching && !switching.reverting) {
+    // Dev switch failed: show why and reload the model that worked (the worker
+    // already released it).
+    devPanel?.setBenchmark(ES.dev.modelError(detail));
+    switching.reverting = true;
+    initModel(switching.previous.id, switching.previous.size);
+    return;
+  }
+  if (switching) {
+    // Even the previous model failed to reload: treat as a normal load error.
+    switching = null;
+    devPanel?.setBusy(false);
+  }
+  devPanel?.setStats(ES.dev.modelError(detail));
   if (cameraFailed) return; // the camera error was already announced
   setStatus(ES.errModelLoad);
   announceError(ES.errModelLoad);
@@ -392,7 +523,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
   const msg = ev.data;
   switch (msg.type) {
     case 'progress': {
-      if (msg.total > 0) setStatus(ES.loadingModelProgress(Math.floor((msg.loaded / msg.total) * 100)));
+      if (msg.total > 0 && !switching) setStatus(ES.loadingModelProgress(Math.floor((msg.loaded / msg.total) * 100)));
       break;
     }
     case 'ready': {
@@ -411,14 +542,22 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
         frames = 0;
         fpsWindowStart = now;
       }
-      const extra = onResult(msg, now);
-      renderDevInfo(msg.inferenceMs, msg.outputs.map((o) => `${o.name}[${o.dims.join(',')}]`).join(' '), msg.detections, extra);
+      const { line, counted } = onResult(msg, now);
+      if (devPanel) {
+        drawBoxes(devPanel.canvas, msg.detections, new Set(counted), msg.frameW, msg.frameH);
+        renderDevInfo(msg.inferenceMs, msg.detections, line);
+      }
+      break;
+    }
+    case 'benchmark-result': {
+      void onBenchmarkResult(msg.timesMs, msg.inputSize);
       break;
     }
     case 'error': {
       if (msg.scope === 'frame') {
         workerBusy = false;
         devError('frame failed:', msg.detail);
+        if (benchmarking && msg.detail.startsWith('benchmark')) endBenchmark(ES.dev.benchmarkFailed);
       } else {
         failModel(msg.detail);
       }
@@ -433,7 +572,7 @@ worker.onerror = (ev) => failModel(`worker crashed: ${ev.message}`);
 function onModelReady(msg: ReadyMsg): void {
   if (!model) return;
   devLog(`backend=${msg.backend} fromCache=${msg.fromCache} load=${msg.loadMs.toFixed(0)}ms warm-up=${msg.warmupMs.toFixed(0)}ms`);
-  devLog(`inputs: ${msg.inputNames.join(', ')}`);
+  devLog(`inputs: ${msg.inputNames.join(', ')} declared ${JSON.stringify(msg.inputDims)} running at ${msg.inputSize}px`);
   for (const o of msg.outputs) devLog(`output ${o.name}: [${o.dims.join(', ')}]`);
 
   // Spec 5.1: warn (always) if ONNX class names differ from the manifest.
@@ -443,7 +582,9 @@ function onModelReady(msg: ReadyMsg): void {
   } else {
     console.warn(`[${APP_NAME}] ${model.id}: no "names" metadata in the ONNX file; using manifest classes`);
   }
-  maybeStartCounting();
+  devPanel?.setModelInfo(model.entry.type === 'raw-nms', msg.inputDims, msg.inputSize);
+  if (switching) onSwitchDone();
+  else maybeStartCounting();
 }
 
 function maybeStartCounting(): void {
@@ -459,28 +600,34 @@ function maybeStartCounting(): void {
   void feedback.flush();
 }
 
-async function loadModel(): Promise<void> {
-  const res = await fetch(`${BASE}models/manifest.json`);
-  if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
-  const manifest = parseManifest(await res.json());
-  // Dev only: ?model=<id> picks another manifest model (full switcher in stage 6).
-  const requested = DEV ? new URLSearchParams(location.search).get('model') : null;
-  const id = requested && requested in manifest.models ? requested : manifest.default;
-  const entry = manifest.models[id]!;
+/** Loads (or switches to) a model from the manifest, at a given input size. */
+function initModel(id: string, inputSize: number): void {
+  const entry = manifest!.models[id]!;
   model = { id, entry };
-  devLog(`model ${id}:`, entry);
+  devLog(`model ${id} at ${inputSize}px:`, entry);
+  devPanel?.setModels(Object.keys(manifest!.models), id);
   send({
     type: 'init',
     modelId: id,
     modelUrl: new URL(`${BASE}models/${entry.file}`, location.href).href,
     modelVersion: entry.version,
     modelType: entry.type,
-    inputSize: entry.inputSize,
+    inputSize,
     classes: entry.classes,
     minScore: CONFIG.CONFIANZA_BAJA,
-    nmsIou: CONFIG.NMS_IOU,
+    nmsIou: tuning.nmsIou,
     dev: DEV,
   });
+}
+
+async function loadModel(): Promise<void> {
+  const res = await fetch(`${BASE}models/manifest.json`);
+  if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
+  manifest = parseManifest(await res.json());
+  // Dev only: ?model=<id> picks the starting model.
+  const requested = DEV ? new URLSearchParams(location.search).get('model') : null;
+  const id = requested && requested in manifest.models ? requested : manifest.default;
+  initModel(id, manifest.models[id]!.inputSize);
 }
 
 function startFrameLoop(): void {
@@ -512,7 +659,7 @@ function startFrameLoop(): void {
 function main(): void {
   document.title = APP_NAME;
   initAnnouncer(ui.live, ui.alert, () => settings.appVoice);
-  if (DEV) ui.devInfo.hidden = false;
+  if (DEV) setupDevPanel();
   if (!CONFIG.REPORT_ENDPOINT) devLog('WARNING: CONFIG.REPORT_ENDPOINT is empty; reports are disabled');
   wireControls();
   keepScreenOn();
